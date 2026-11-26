@@ -57,7 +57,9 @@ typedef enum { Verde, Naranja, Rojo, Fallo } estado_t;
 
 #define PRUEBA_FALLO        0
 
+//Hito 2 2.2
 #define EXPERIMENTO_INVERSION 0
+#define USAR_MUTEX             0   // 0 = semáforo binario (sin herencia); 1 = mutex (con herencia)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -114,8 +116,13 @@ const osThreadAttr_t Diagnostico_attributes = {
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityLow,
 };
-
-
+/* Definitions for Ruidosa */
+osThreadId_t RuidosaHandle;
+const osThreadAttr_t Ruidosa_attributes = {
+  .name = "Ruidosa",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityLow1,
+};
 /* USER CODE BEGIN PV */
 // Sensor / arranque
 volatile uint8_t error=0;
@@ -202,6 +209,7 @@ void Task_seguridad(void *argument);
 void Task_comms(void *argument);
 void Task_carrera(void *argument);
 void Task_diagnostico(void *argument);
+void StartTask07(void *argument);
 
 /* USER CODE BEGIN PFP */
 
@@ -563,6 +571,9 @@ int main(void)
 
   /* creation of Diagnostico */
   DiagnosticoHandle = osThreadNew(Task_diagnostico, NULL, &Diagnostico_attributes);
+
+  /* creation of Ruidosa */
+  RuidosaHandle = osThreadNew(StartTask07, NULL, &Ruidosa_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   //osThreadSetPriority(ProcesoHandle, osPriorityRealtime);   // Reto 1.9 caso (b) descomentar para poner Proceso por encima de Sensor
@@ -1007,7 +1018,6 @@ void Task_carrera(void *argument)
 * @retval None
 */
 /* USER CODE END Header_Task_diagnostico */
-
 void Task_diagnostico(void *argument)
 {
   /* USER CODE BEGIN Task_diagnostico */
@@ -1015,17 +1025,45 @@ void Task_diagnostico(void *argument)
   uint32_t t_sig = osKernelGetTickCount();
   for(;;)
   {
+
 	uint8_t id = 0;
+	bus_acquire();
+	/*
 	lis_read_safe(WHOAMI_REG, &id, 1);
-	if (id != firma_esperada)
+	*/
+#if EXPERIMENTO_INVERSION
+	quemar_cpu_us(2000);
+#endif
+	bus_release();
+	if (id != firma_esperada){
 		error=1;
 
 		estado=Fallo;
+	}
+	t_sig+=50;
   }
-  t_sig+=50;
-  OsDelayUntil(t_sig);
+  osDelayUntil(t_sig);
+
 
   /* USER CODE END Task_diagnostico */
+}
+
+/* USER CODE BEGIN Header_StartTask07 */
+/**
+* @brief Function implementing the Ruidosa thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartTask07 */
+void StartTask07(void *argument)
+{
+  /* USER CODE BEGIN StartTask07 */
+  /* Infinite loop */
+  for(;;)
+  {
+    osDelay(1);
+  }
+  /* USER CODE END StartTask07 */
 }
 
 /**
