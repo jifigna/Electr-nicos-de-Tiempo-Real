@@ -294,7 +294,17 @@ uint8_t lis_init(void)
 static void leer_sensor(void)
 {
     uint8_t b[6];
-    lis_read_safe(OUT_X_L, b, 6);
+
+    //reto2.2
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_SET);     //  Sensor pide el bus
+    uint32_t t0 = DWT->CYCCNT;
+    bus_acquire();                                          // aquí puede quedarse esperando
+    bloqueo_us = (DWT->CYCCNT - t0) / 168;                  // cuánto ha esperado
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_RESET);   //  ya tiene el bus
+    if (bloqueo_us > bloqueo_max_us) bloqueo_max_us = bloqueo_us;
+
+    lis_read(OUT_X_L, b, 6);
+    bus_release();
 
     taskENTER_CRITICAL();
     for (int i = 0; i < 6; i++) raw[i] = b[i];
