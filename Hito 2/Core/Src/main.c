@@ -259,17 +259,21 @@ void lis_write(uint8_t reg, uint8_t val)
 
 void lis_read_safe(uint8_t reg, uint8_t *buf, uint16_t n)
 {
-	 osMutexAcquire(spi_mtx, osWaitForever); // Cojo el mutex
-	 lis_read(reg, buf, n);
-	 osMutexRelease(spi_mtx);				//suelto el mutex
+	 //osMutexAcquire(spi_mtx, osWaitForever); // Cojo el mutex
+	bus_acquire();
+	lis_read(reg, buf, n);
+	bus_release();
+	// osMutexRelease(spi_mtx);				//suelto el mutex
 
 }
 
 void lis_write_safe(uint8_t reg, uint8_t val)
 {
-	 osMutexAcquire(spi_mtx, osWaitForever); // Cojo el mutex
+	 //osMutexAcquire(spi_mtx, osWaitForever); // Cojo el mutex
+	 bus_acquire();
      lis_write( reg,  val);
-     osMutexRelease(spi_mtx);				//suelto el mutex
+     bus_release();
+     //osMutexRelease(spi_mtx);				//suelto el mutex
 
 }
 
@@ -467,7 +471,26 @@ static void maquina_estados(void)
     }
 }
 
-#if EJEMPLO_SOBRECARGA || EJEMPLO_CARRERA
+//reto2.2
+static void bus_acquire(void)
+{
+#if USAR_MUTEX
+    osMutexAcquire(spi_mtx, osWaitForever);      // con herencia
+#else
+    osSemaphoreAcquire(spi_sem, osWaitForever);  // sin herencia
+#endif
+}
+
+static void bus_release(void)
+{
+#if USAR_MUTEX
+    osMutexRelease(spi_mtx);
+#else
+    osSemaphoreRelease(spi_sem);
+#endif
+}
+
+#if EJEMPLO_SOBRECARGA || EJEMPLO_CARRERA || EXPERIMENTO_INVERSION
 void quemar_cpu_us(uint32_t us)
 {
     uint32_t acc = 0, prev = DWT->CYCCNT;
