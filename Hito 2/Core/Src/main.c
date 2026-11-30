@@ -194,11 +194,16 @@ volatile uint32_t muestras_usadas = 0;          // totales
 volatile uint32_t muestras_perdidas = 0;        // totales (saltos de secuencia)
 volatile uint32_t muestras_repetidas = 0;       // Proceso vio la misma secuencia dos veces
 
-//reto 2.3
+//reto 2.1
 volatile uint8_t diag_who = 0;                 // última firma leída por Diagnóstico
 volatile uint8_t firma_esperada = WHOAMI_VAL;
 volatile uint8_t fallo_sensor = 0;             // 1 = Diagnóstico ha detectado un fallo
 volatile uint32_t diag_lecturas = 0;           // cuántas comprobaciones lleva (para ver que no se cuelga)
+
+//reto 2.2
+osSemaphoreId_t spi_sem;                 // semaforo sin herencia
+volatile uint32_t bloqueo_us = 0;        // cuánto esperó Sensor el bus la última vez
+volatile uint32_t bloqueo_max_us = 0;    // la espera más larga medida
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -549,7 +554,7 @@ int main(void)
   /* USER CODE END RTOS_MUTEX */
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
-  /* add semaphores, ... */
+  spi_sem = osSemaphoreNew(1, 1, NULL);    // máximo 1, empieza en 1 (bus libre)
   /* USER CODE END RTOS_SEMAPHORES */
 
   /* USER CODE BEGIN RTOS_TIMERS */
