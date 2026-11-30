@@ -132,11 +132,11 @@ volatile uint8_t init_err = 1;
 volatile uint8_t raw[6];
 volatile int16_t ax, ay, az;          // ultima muestra publicada por Sensor
 volatile uint32_t seq_sensor = 0;     // numero de secuencia de esa muestra (1.13.3)
-osMutexId_t spi_mtx;
 
+osMutexId_t spi_mtx;    //llave del mutex
 const osMutexAttr_t spi_mtx_attr = {
-"spiMutex",
-osMutexPrioInherit, // <- activa la herencia de prioridad
+"spiMutex",				//nombre en el depurador
+osMutexPrioInherit,		//activa herencia de prioridad
 NULL, 0U
 };
 
@@ -194,7 +194,11 @@ volatile uint32_t muestras_usadas = 0;          // totales
 volatile uint32_t muestras_perdidas = 0;        // totales (saltos de secuencia)
 volatile uint32_t muestras_repetidas = 0;       // Proceso vio la misma secuencia dos veces
 
-volatile uint8_t firma_esperada=WHOAMI_VAL;
+//reto 2.3
+volatile uint8_t diag_who = 0;                 // última firma leída por Diagnóstico
+volatile uint8_t firma_esperada = WHOAMI_VAL;
+volatile uint8_t fallo_sensor = 0;             // 1 = Diagnóstico ha detectado un fallo
+volatile uint32_t diag_lecturas = 0;           // cuántas comprobaciones lleva (para ver que no se cuelga)
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -412,6 +416,9 @@ static void leer_boton(void)
 
 static void maquina_estados(void)
 {
+
+	if (fallo_sensor) estado = Fallo;
+
     inclinacion = fmaxf(fabsf(pitch_grados), fabsf(roll_grados));
 
     switch (estado) {
@@ -1027,22 +1034,21 @@ void Task_diagnostico(void *argument)
   {
 
 	uint8_t id = 0;
-	bus_acquire();
-	/*
 	lis_read_safe(WHOAMI_REG, &id, 1);
-	*/
-#if EXPERIMENTO_INVERSION
-	quemar_cpu_us(2000);
-#endif
-	bus_release();
-	if (id != firma_esperada){
-		error=1;
+	diag_who = id;
+	diag_lecturas++;
 
-		estado=Fallo;
+/*#if EXPERIMENTO_INVERSION
+	quemar_cpu_us(2000);
+end if*/
+
+	if (id != firma_esperada){
+		fallo_sensor=1;
 	}
 	t_sig+=50;
+	osDelayUntil(t_sig);
   }
-  osDelayUntil(t_sig);
+
 
 
   /* USER CODE END Task_diagnostico */
