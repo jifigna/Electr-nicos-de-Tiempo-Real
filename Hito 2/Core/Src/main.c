@@ -59,7 +59,7 @@ typedef enum { Verde, Naranja, Rojo, Fallo } estado_t;
 
 //Hito 2 2.2
 #define EXPERIMENTO_INVERSION 0
-#define USAR_MUTEX             0   // 0 = semáforo binario (sin herencia); 1 = mutex (con herencia)
+#define USAR_MUTEX             1   // 0 = semáforo binario (sin herencia); 1 = mutex (con herencia)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -221,6 +221,8 @@ void Task_diagnostico(void *argument);
 void StartTask07(void *argument);
 
 /* USER CODE BEGIN PFP */
+static void bus_acquire(void);
+static void bus_release(void);
 
 /* USER CODE END PFP */
 
@@ -296,11 +298,11 @@ static void leer_sensor(void)
     uint8_t b[6];
 
     //reto2.2
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_SET);     //  Sensor pide el bus
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_SET);     //  Sensor pide el bus
     uint32_t t0 = DWT->CYCCNT;
     bus_acquire();                                          // aquí puede quedarse esperando
     bloqueo_us = (DWT->CYCCNT - t0) / 168;                  // cuánto ha esperado
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_RESET);   //  ya tiene el bus
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_RESET);   //  ya tiene el bus
     if (bloqueo_us > bloqueo_max_us) bloqueo_max_us = bloqueo_us;
 
     lis_read(OUT_X_L, b, 6);
@@ -903,6 +905,12 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(MEMS_INT2_GPIO_Port, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
+  // Traza PA8
+  GPIO_InitStruct.Pin = GPIO_PIN_8;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
   /* USER CODE END MX_GPIO_Init_2 */
 }
@@ -1072,13 +1080,14 @@ void Task_diagnostico(void *argument)
   {
 
 	uint8_t id = 0;
-	lis_read_safe(WHOAMI_REG, &id, 1);
+	bus_acquire();
+	lis_read(WHOAMI_REG, &id, 1);
+#if EXPERIMENTO_INVERSION
+	quemar_cpu_us(2000);
+#endif
+	bus_release();
 	diag_who = id;
 	diag_lecturas++;
-
-/*#if EXPERIMENTO_INVERSION
-	quemar_cpu_us(2000);
-end if*/
 
 	if (id != firma_esperada){
 		fallo_sensor=1;
@@ -1102,11 +1111,15 @@ end if*/
 void StartTask07(void *argument)
 {
   /* USER CODE BEGIN StartTask07 */
-  /* Infinite loop */
+#if EXPERIMENTO_INVERSION
   for(;;)
   {
+    quemar_cpu_us(8000);
     osDelay(1);
   }
+#else
+  osThreadExit();
+#endif
   /* USER CODE END StartTask07 */
 }
 
