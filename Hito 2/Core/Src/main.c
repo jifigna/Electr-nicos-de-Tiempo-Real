@@ -59,7 +59,7 @@ typedef enum { Verde, Naranja, Rojo, Fallo } estado_t;
 
 //Hito 2 2.2
 #define EXPERIMENTO_INVERSION 0
-#define USAR_MUTEX             1   // 0 = semáforo binario (sin herencia); 1 = mutex (con herencia)
+#define USAR_MUTEX            1  // 0 = semáforo binario (sin herencia); 1 = mutex (con herencia)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -218,7 +218,7 @@ void Task_seguridad(void *argument);
 void Task_comms(void *argument);
 void Task_carrera(void *argument);
 void Task_diagnostico(void *argument);
-void StartTask07(void *argument);
+void Task_ruido(void *argument);
 
 /* USER CODE BEGIN PFP */
 static void bus_acquire(void);
@@ -425,6 +425,7 @@ static void reiniciar_medidas(void)
     sensor_R_max_ms = 0; sensor_perdidos = 0;
     medida_n++;
     taskEXIT_CRITICAL();
+    bloqueo_max_us = 0;
 }
 
 static void leer_boton(void)
@@ -620,7 +621,7 @@ int main(void)
   DiagnosticoHandle = osThreadNew(Task_diagnostico, NULL, &Diagnostico_attributes);
 
   /* creation of Ruidosa */
-  RuidosaHandle = osThreadNew(StartTask07, NULL, &Ruidosa_attributes);
+  RuidosaHandle = osThreadNew(Task_ruido, NULL, &Ruidosa_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   //osThreadSetPriority(ProcesoHandle, osPriorityRealtime);   // Reto 1.9 caso (b) descomentar para poner Proceso por encima de Sensor
@@ -1101,26 +1102,27 @@ void Task_diagnostico(void *argument)
   /* USER CODE END Task_diagnostico */
 }
 
-/* USER CODE BEGIN Header_StartTask07 */
+/* USER CODE BEGIN Header_Task_ruido */
 /**
 * @brief Function implementing the Ruidosa thread.
 * @param argument: Not used
 * @retval None
 */
-/* USER CODE END Header_StartTask07 */
-void StartTask07(void *argument)
+/* USER CODE END Header_Task_ruido */
+void Task_ruido(void *argument)
 {
-  /* USER CODE BEGIN StartTask07 */
-#if EXPERIMENTO_INVERSION
+  /* USER CODE BEGIN Task_ruido */
+  /* Infinite loop */
+  #if EXPERIMENTO_INVERSION
   for(;;)
   {
-    quemar_cpu_us(8000);
+	quemar_cpu_us(8000);
     osDelay(1);
   }
-#else
-  osThreadExit();
-#endif
-  /* USER CODE END StartTask07 */
+	#else
+	  osThreadExit();             // sin experimento: termina nada más arrancar
+	#endif
+  /* USER CODE END Task_ruido */
 }
 
 /**
