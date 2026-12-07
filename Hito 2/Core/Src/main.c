@@ -30,6 +30,20 @@
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 typedef enum { Verde, Naranja, Rojo, Fallo } estado_t;
+
+//reto 2.4 y 2.5
+typedef struct {
+    int16_t  ax, ay, az;
+    uint32_t seq;
+    uint32_t t_captura;
+} muestra_t;
+
+typedef struct {
+    float    pitch;
+    float    roll;
+    float    vib;
+    uint32_t t_captura;
+} attitude_t;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -60,6 +74,10 @@ typedef enum { Verde, Naranja, Rojo, Fallo } estado_t;
 //Hito 2 2.2
 #define EXPERIMENTO_INVERSION 0
 #define USAR_MUTEX            1  // 0 = semáforo binario (sin herencia); 1 = mutex (con herencia)
+
+//reto 2.4
+#define N_ATT                 6U
+#define N_MUESTRAS            4U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -204,6 +222,24 @@ volatile uint32_t diag_lecturas = 0;           // cuántas comprobaciones lleva 
 osSemaphoreId_t spi_sem;                 // semaforo sin herencia
 volatile uint32_t bloqueo_us = 0;        // cuánto esperó Sensor el bus la última vez
 volatile uint32_t bloqueo_max_us = 0;    // la espera más larga medida
+
+//reto 2.4
+osMessageQueueId_t q_att;                 // Proceso -> Comms
+osMessageQueueId_t q_muestras;            // Sensor -> Proceso
+volatile attitude_t att_tx;               // última actitud recibida por Comms
+volatile uint32_t att_recibidas = 0;
+volatile uint32_t descartes_att = 0;
+volatile uint32_t desbordes_muestras = 0;
+
+//reto 2.5
+volatile uint32_t edad_us = 0;
+volatile uint32_t edad_min_us = 0xFFFFFFFFU;
+volatile uint32_t edad_max_us = 0;
+volatile uint32_t edad_media_us = 0;
+static uint64_t edad_suma = 0;
+static uint32_t edad_n = 0;
+//reto 2.6
+volatile uint32_t pila_libre_sensor, pila_libre_proceso, pila_libre_seguridad, pila_libre_comms, pila_libre_diag, pila_libre_ruido;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -308,27 +344,28 @@ static void leer_sensor(void)
     lis_read(OUT_X_L, b, 6);
     bus_release();
 
-    taskENTER_CRITICAL();
+    //reto 2.4 y 2.5
+    muestra_t m;
+    m.t_captura = DWT->CYCCNT;
+    m.ax = (int16_t)((b[1] << 8) | b[0]);
+    m.ay = (int16_t)((b[3] << 8) | b[2]);
+    m.az = (int16_t)((b[5] << 8) | b[4]);
+    m.seq = ++seq_sensor;
+
     for (int i = 0; i < 6; i++) raw[i] = b[i];
-    ax = (int16_t)((b[1] << 8) | b[0]);
-    ay = (int16_t)((b[3] << 8) | b[2]);
-    az = (int16_t)((b[5] << 8) | b[4]);
-    seq_sensor++;                               // (1.13.3)
-    taskEXIT_CRITICAL();
+    ax = m.ax; ay = m.ay; az = m.az;
+
+    if (osMessageQueuePut(q_muestras, &m, 0U, 0U) != osOK)
+        desbordes_muestras++;
 }
 
 //  Reto 1.12.3
-static void convertir_mg(void)
+static void convertir_mg(const muestra_t *m)
 {
-    taskENTER_CRITICAL();
-    int16_t x = ax, y = ay, z = az;
-    uint32_t s = seq_sensor;
-    taskEXIT_CRITICAL();
-
-    ax_mg = x * 0.06f;
-    ay_mg = y * 0.06f;
-    az_mg = z * 0.06f;
-    seq_proceso = s;
+    ax_mg = m->ax * 0.06f;
+    ay_mg = m->ay * 0.06f;
+    az_mg = m->az * 0.06f;
+    seq_proceso = m->seq;
 }
 
 static void calcular_angulos(void)
@@ -424,6 +461,8 @@ static void reiniciar_medidas(void)
     sensor_per_max_us = 0; sensor_per_min_us = 999999; sensor_jitter_us = 0;
     sensor_R_max_ms = 0; sensor_perdidos = 0;
     medida_n++;
+    descartes_att = 0; desbordes_muestras = 0; att_recibidas = 0;
+    edad_min_us = 0xFFFFFFFFU; edad_max_us = 0; edad_media_us = 0; edad_suma = 0; edad_n = 0;
     taskEXIT_CRITICAL();
     bloqueo_max_us = 0;
 }
@@ -598,7 +637,9 @@ int main(void)
   /* USER CODE END RTOS_TIMERS */
 
   /* USER CODE BEGIN RTOS_QUEUES */
-  /* add queues, ... */
+  q_att      = osMessageQueueNew(N_ATT,      sizeof(attitude_t), NULL);
+  q_muestras = osMessageQueueNew(N_MUESTRAS, sizeof(muestra_t),  NULL);
+  if (q_att == NULL || q_muestras == NULL) Error_Handler();
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
@@ -961,6 +1002,7 @@ void Task_sensor(void *argument)
     if (sensor_R_ms > sensor_R_max_ms) sensor_R_max_ms = sensor_R_ms;
     if (sensor_R_ms > 10) sensor_perdidos++;
 
+    pila_libre_sensor = osThreadGetStackSpace(osThreadGetId());
     t_sig += 10;
     osDelayUntil(t_sig);
   }
@@ -980,9 +1022,24 @@ void Task_proceso(void *argument)
   {
     uint32_t t0 = DWT->CYCCNT;
 
-    convertir_mg();
-    calcular_angulos();
-    calcular_vibracion();
+    //reto 2.4
+    muestra_t m;
+    uint32_t n_muestras = 0;
+    while (osMessageQueueGet(q_muestras, &m, NULL, 0U) == osOK) {
+        convertir_mg(&m);
+        calcular_vibracion();
+        n_muestras++;
+    }
+    if (n_muestras > 0) {
+        calcular_angulos();
+        attitude_t a = { pitch_grados, roll_grados, V, m.t_captura };
+        if (osMessageQueuePut(q_att, &a, 0U, 0U) != osOK) {
+            attitude_t vieja;
+            osMessageQueueGet(q_att, &vieja, NULL, 0U);   // descarta la más antigua
+            osMessageQueuePut(q_att, &a, 0U, 0U);
+            descartes_att++;
+        }
+    }
 #if EJEMPLO_FPU
     comparar_fpu();
 #endif
@@ -993,6 +1050,7 @@ void Task_proceso(void *argument)
     uint32_t c = (DWT->CYCCNT - t0) / 168;
     if (c > c_proceso_max_us) c_proceso_max_us = c;
 
+    pila_libre_proceso = osThreadGetStackSpace(osThreadGetId());
     t_sig += 20;
     osDelayUntil(t_sig);
   }
@@ -1017,6 +1075,7 @@ void Task_seguridad(void *argument)
 
     leer_boton();                     // fuera de la medida de C
 
+    pila_libre_seguridad = osThreadGetStackSpace(osThreadGetId());
     t_sig += 50;
     osDelayUntil(t_sig);
   }
@@ -1035,10 +1094,30 @@ void Task_comms(void *argument)
   for(;;)
   {
     uint32_t t0 = DWT->CYCCNT;
-    /* vacia en el Hito 1 */
+
+    //reto 2.4: vacía la cola y se queda con la más reciente
+    attitude_t a;
+    uint32_t n = 0;
+    while (osMessageQueueGet(q_att, &a, NULL, 0U) == osOK) {
+        att_tx = a;
+        n++;
+    }
+    att_recibidas += n;
+
+    //reto 2.5: edad de la actitud que usa Comms
+    if (n > 0) {
+        edad_us = (DWT->CYCCNT - a.t_captura) / 168;
+        if (edad_us < edad_min_us) edad_min_us = edad_us;
+        if (edad_us > edad_max_us) edad_max_us = edad_us;
+        edad_suma += edad_us;
+        edad_n++;
+        edad_media_us = (uint32_t)(edad_suma / edad_n);
+    }
+
     uint32_t c = (DWT->CYCCNT - t0) / 168;
     if (c > c_comms_max_us) c_comms_max_us = c;
 
+    pila_libre_comms = osThreadGetStackSpace(osThreadGetId());
     t_sig += 100;
     osDelayUntil(t_sig);
   }
@@ -1093,6 +1172,7 @@ void Task_diagnostico(void *argument)
 	if (id != firma_esperada){
 		fallo_sensor=1;
 	}
+	pila_libre_diag = osThreadGetStackSpace(osThreadGetId());
 	t_sig+=50;
 	osDelayUntil(t_sig);
   }
@@ -1117,6 +1197,7 @@ void Task_ruido(void *argument)
   for(;;)
   {
 	quemar_cpu_us(8000);
+	pila_libre_ruido = osThreadGetStackSpace(osThreadGetId());
     osDelay(1);
   }
 	#else
